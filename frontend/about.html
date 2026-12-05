@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>このサービスについて - PPTX Diff</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f0f2f5; color: #333; margin: 0; padding: 24px 16px; line-height: 1.8; }
+main { background: #fff; border-radius: 12px; box-shadow: 0 4px 24px rgba(0,0,0,.1); padding: 32px 40px; max-width: 760px; margin: 0 auto; }
+h1 { font-size: 1.5rem; margin-top: 0; }
+h2 { font-size: 1.1rem; margin-top: 32px; border-bottom: 1px solid #eee; padding-bottom: 4px; }
+a { color: #007bff; }
+code { background: #f3f3f3; padding: 1px 5px; border-radius: 3px; font-size: .9em; }
+pre { background: #f3f3f3; padding: 12px; border-radius: 6px; overflow-x: auto; }
+.sponsor { display: inline-block; margin-top: 4px; padding: 6px 14px; border: 1px solid #db61a2; border-radius: 6px; color: #bf3989; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>このサービスについて</h1>
+<p>PPTX Diff は、2つの PowerPoint ファイル（.pptx）を比べて、テキスト・フォント・見た目の違いをレポートにする無料のツールです。<a href="/">トップへ戻る</a></p>
+
+<h2>個人が運営しています</h2>
+<p>このサービスは、個人が趣味で運営している無料のサービスです。開発とメンテナンスは作者1人で行っていて、プルリクエストは受け付けていません。不具合の報告は GitHub の Issue へお願いします。</p>
+
+<h2>利用量の上限と停止について</h2>
+<p>サーバーの費用を作者が負担しているため、利用量に上限を設けています。上限に達すると、その日（または月）の残りの期間は停止し、画面に再開日を表示します。</p>
+<ul>
+  <li>1日の上限に達した場合：翌日（日本時間 0:00）に再開します</li>
+  <li>1か月の上限（費用にして約500円分）に達した場合：翌月1日に再開します</li>
+  <li>公平に使えるよう、1人あたり 10分に5回・1日に20回 までにしています</li>
+</ul>
+<p>止まっているときや、たくさん使いたいときは、<a href="#self-host">自分のPCやサーバーで動かす</a>こともできます。</p>
+
+<h2>データの扱い（プライバシー）</h2>
+<ul>
+  <li>アップロードされたファイルは<strong>比較のためだけに使い、処理が終わるとすぐに削除します。保存はしません。</strong>生成したレポートも保存しません</li>
+  <li>保存しているのは、費用の上限を管理するための<strong>送信量の合計値（日ごと・月ごとのバイト数）だけ</strong>です。ファイルの中身、ファイル名、IP アドレスは保存しません</li>
+  <li>回数の制限のために、IP アドレスをサーバーのメモリ上で一時的に数えています（最長1日。保存はしません）</li>
+  <li>ファイルを扱うページ（トップとレポート）では、<strong>外部のスクリプトを一切読み込みません</strong>。ブラウザのセキュリティ設定（Content-Security-Policy）で禁止しているので、広告や解析ツールなどの第三者のコードがファイルやレポートを読むことはできません。開発者ツールでレスポンスヘッダを見れば確認できます</li>
+  <li>ボット対策の Cloudflare Turnstile は、ファイルを扱わない最初の確認ページでだけ使っています</li>
+</ul>
+
+<h3>経由するサービス</h3>
+<ul>
+  <li><strong>Cloudflare</strong>：通信の中継とボット対策。暗号化された通信は Cloudflare で一度復号されるため、Cloudflare は技術的には通信の中身を扱える立場にあります</li>
+  <li><strong>Google Cloud（Cloud Run）</strong>：比較の処理を行うサーバー。送信量の合計値は Firestore に保存しています</li>
+</ul>
+
+<h2>透明性のための取り組み</h2>
+<ul>
+  <li>ソースコードは <a href="https://github.com/Burning-Chai/pptx-differ">GitHub</a> で公開しています</li>
+  <li>本番へのデプロイは GitHub Actions から行い、その記録も公開しています</li>
+  <li><a href="/version"><code>/version</code></a> で、いま動いているコードのコミットとイメージを確認できます</li>
+</ul>
+<p>ただし、これらは「サーバーで本当にそのコードが動いている」ことの完全な証明ではありません。気になる場合は、次の方法で自分の環境で動かしてください。</p>
+
+<h2 id="self-host">自分のPCやサーバーで動かす</h2>
+<p>Docker があれば、手元で同じものを動かせます。ファイルは自分の環境から一切外に出ません。</p>
+<pre>git clone https://github.com/Burning-Chai/pptx-differ.git
+cd pptx-differ
+cp .env.example .env
+docker compose up</pre>
+<p>ブラウザで <code>http://localhost:19481</code> を開いてください。</p>
+
+<h2>応援</h2>
+<p>役に立ったら、応援してもらえるとうれしいです。いただいた支援は、利用量の上限を引き上げるための費用に充てます。</p>
+<p><a class="sponsor" href="https://github.com/sponsors/Burning-Chai">♥ GitHub Sponsors で応援する</a></p>
+
+<h2>ライセンスと免責</h2>
+<p>ソースコードは <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU AGPL-3.0</a> で公開しています。改造したものを公開サービスとして提供する場合は、利用者にそのソースコードを公開する必要があります。</p>
+<p>このサービスは無保証です。比較結果の正確さや、サービスの継続を保証するものではありません。</p>
+</main>
+</body>
+</html>

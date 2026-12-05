@@ -1,0 +1,5 @@
+fastapi==0.115.6
+hypercorn==0.17.3
+python-multipart==0.0.20
+python-pptx==1.0.2
+Pillow==11.1.0

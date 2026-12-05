@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    ports:
+      - "19481:19481"
+    env_file:
+      - .env
+    environment:
+      - HYPERCORN_FLAGS=--reload  # 開発時のみ. backend/ の変更を自動反映
+    volumes:
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+    mem_limit: 2g
+    restart: unless-stopped

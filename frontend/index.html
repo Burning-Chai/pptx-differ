@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPTX Diff</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #f0f2f5;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+}
+.container {
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 4px 24px rgba(0,0,0,.1);
+  padding: 40px;
+  max-width: 520px;
+  width: 100%;
+}
+h1 {
+  font-size: 1.5rem;
+  margin-bottom: 24px;
+  text-align: center;
+}
+.field {
+  margin-bottom: 20px;
+}
+.field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+  font-size: .9rem;
+}
+.field input[type="file"] {
+  width: 100%;
+  padding: 10px;
+  border: 2px dashed #ccc;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: .9rem;
+}
+.field input[type="file"]:hover {
+  border-color: #007bff;
+}
+.options {
+  margin-bottom: 20px;
+}
+.options label {
+  font-size: .85rem;
+  cursor: pointer;
+}
+button[type="submit"] {
+  width: 100%;
+  padding: 12px;
+  background: #007bff;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .2s;
+}
+button[type="submit"]:hover { background: #0056b3; }
+button[type="submit"]:disabled { background: #aaa; cursor: not-allowed; }
+.status {
+  text-align: center;
+  margin-top: 16px;
+  font-size: .9rem;
+  color: #666;
+}
+.note {
+  margin-top: 24px;
+  font-size: .8rem;
+  color: #888;
+  text-align: center;
+  line-height: 1.7;
+}
+.note a { color: #007bff; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>PPTX 差分比較</h1>
+  <!-- 普通のフォーム送信にして、レポートを独立したページ（独自の CSP 付き）として表示する -->
+  <form id="diffForm" method="post" action="/diff" enctype="multipart/form-data">
+    <div class="field">
+      <label for="oldFile">旧ファイル (.pptx)</label>
+      <input type="file" id="oldFile" name="old_file" accept=".pptx" required>
+    </div>
+    <div class="field">
+      <label for="newFile">新ファイル (.pptx)</label>
+      <input type="file" id="newFile" name="new_file" accept=".pptx" required>
+    </div>
+    <div class="options">
+      <label>
+        <input type="checkbox" name="all" value="true"> 全スライドを表示
+      </label>
+    </div>
+    <button type="submit" id="submitBtn">差分を比較</button>
+  </form>
+  <div class="status" id="status"></div>
+  <p class="note">
+    ファイルは比較のためだけに使い、処理が終わるとすぐに削除します。保存はしません。<br>
+    <a href="/about">このサービスについて</a>（個人運営・利用量の上限あり）
+  </p>
+</div>
+
+<script>
+document.getElementById('diffForm').addEventListener('submit', function () {
+  document.getElementById('submitBtn').disabled = true;
+  document.getElementById('status').textContent = '処理中…（数十秒かかる場合があります）';
+});
+window.addEventListener('pageshow', function () {
+  document.getElementById('submitBtn').disabled = false;
+  document.getElementById('status').textContent = '';
+});
+</script>
+
+</body>
+</html>

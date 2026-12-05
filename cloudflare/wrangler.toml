@@ -1,0 +1,13 @@
+name = "pptx-differ"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# *.workers.dev での公開はしない（独自ドメインだけ）
+workers_dev = false
+routes = [{ pattern = "pptx-differ.yanou.uk", custom_domain = true }]
+
+[vars]
+# 初回デプロイ後に表示される Cloud Run の URL に置き換える
+ORIGIN_URL = "https://pptx-differ-XXXXXXXXXX.asia-northeast1.run.app"
+
+# ORIGIN_SECRET は設定ファイルに書かず、`npx wrangler secret put ORIGIN_SECRET` で登録する

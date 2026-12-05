@@ -1,0 +1,70 @@
+# main への push で Cloud Run にデプロイする.
+# 認証は Workload Identity Federation（鍵ファイルなし）. GCP 側の条件で
+# 「このリポジトリの main ブランチ」以外からは認証できないため、fork からはデプロイできない.
+# fork の PR に secrets が渡る pull_request_target は使わないこと.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  REGION: asia-northeast1
+  SERVICE: pptx-differ
+  IMAGE: asia-northeast1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/pptx-differ/app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t "$IMAGE:$GITHUB_SHA" .
+
+      - name: Self-check
+        run: docker run --rm -w /app/backend "$IMAGE:$GITHUB_SHA" sh -c "python test_diff.py && python test_guard.py"
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Push image
+        id: push
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker push "$IMAGE:$GITHUB_SHA"
+          echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+
+      # --update-env-vars を使い、SERVICE_PAUSED（予算超過時に自動で立つ）はデプロイで上書きしない
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image="${{ steps.push.outputs.digest }}" \
+            --region="$REGION" \
+            --service-account="pptx-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --use-http2 \
+            --min-instances=0 --max-instances=1 --concurrency=1 \
+            --cpu=1 --memory=2Gi --timeout=120 \
+            --allow-unauthenticated \
+            --update-env-vars="FIRESTORE_PROJECT=${{ vars.GCP_PROJECT_ID }},TURNSTILE_SITEKEY=${{ vars.TURNSTILE_SITEKEY }},GIT_COMMIT=$GITHUB_SHA,IMAGE_DIGEST=${{ steps.push.outputs.digest }}" \
+            --update-secrets="ORIGIN_SECRET=origin-secret:latest,TURNSTILE_SECRET=turnstile-secret:latest,COOKIE_KEY=cookie-key:latest"
+
+      - name: Summary
+        run: |
+          echo "### デプロイしたイメージ" >> "$GITHUB_STEP_SUMMARY"
+          echo "- commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- image: \`${{ steps.push.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "本番の https://pptx-differ.yanou.uk/version と一致することを確認できます。" >> "$GITHUB_STEP_SUMMARY"

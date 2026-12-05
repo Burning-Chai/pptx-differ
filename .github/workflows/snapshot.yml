@@ -1,0 +1,48 @@
+# 本番構成のスナップショットを毎日、公開ログ（Actions の実行結果）に出す.
+# 読み取り専用のサービスアカウントで、次を誰でも確認できるようにする:
+# - 動いているイメージの digest（deploy ワークフローのビルドと一致するか）
+# - ストレージ（ボリューム）をマウントしていないこと
+# - 実行用サービスアカウントの権限（Firestore の集計値の読み書きだけであること）
+# プロジェクト全体の IAM はオーナーのメールアドレスを含むため出さない.
+name: snapshot
+
+on:
+  schedule:
+    - cron: "0 0 * * *" # 毎日 9:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  REGION: asia-northeast1
+  SERVICE: pptx-differ
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SNAPSHOT_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Snapshot
+        run: |
+          P="${{ vars.GCP_PROJECT_ID }}"
+          RUN_SA="pptx-run@$P.iam.gserviceaccount.com"
+          {
+            echo "## 本番構成のスナップショット（$(date -u +%Y-%m-%dT%H:%MZ)）"
+            echo "### Cloud Run サービスの定義（イメージ・ボリューム・環境変数名・シークレットの参照）"
+            echo '```yaml'
+            gcloud run services describe "$SERVICE" --region="$REGION" --format="yaml(spec.template, status.latestReadyRevisionName)"
+            echo '```'
+            echo "### 実行用サービスアカウント（$RUN_SA）のプロジェクト権限"
+            echo '```'
+            gcloud projects get-iam-policy "$P" --flatten="bindings[].members" \
+              --filter="bindings.members:serviceAccount:$RUN_SA" --format="value(bindings.role)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

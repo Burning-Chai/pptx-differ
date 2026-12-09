@@ -65,7 +65,7 @@ gcloud firestore databases create --location="$REGION" --type=firestore-native
 | `pptx-run` | Cloud Run の実行 | Firestore の読み書き、3つのシークレットの読み取り |
 | `pptx-deploy` | GitHub Actions からのデプロイ | Cloud Run の管理、イメージの push、`pptx-run` として実行 |
 | `pptx-snapshot` | 本番構成のスナップショット | 読み取りのみ |
-| `pptx-budget` | 予算超過時の自動停止 | Cloud Run の更新、`pptx-run` として実行 |
+| `pptx-budget` | 予算超過時の自動停止（関数とトリガーの両方） | Cloud Run の更新、`pptx-run` として実行、イメージの読み取り、イベントの受信 |
 
 ```bash
 for sa in pptx-run pptx-deploy pptx-snapshot pptx-budget; do
@@ -83,6 +83,12 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$(
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$(sa pptx-snapshot)" --role=roles/iam.securityReviewer
 
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$(sa pptx-budget)" --role=roles/run.developer
+# トリガー（Pub/Sub → 関数）を pptx-budget で動かすための権限
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$(sa pptx-budget)" --role=roles/serviceusage.serviceUsageConsumer
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$(sa pptx-budget)" --role=roles/eventarc.eventReceiver
+# サービスを更新すると同じイメージで新しいリビジョンを作るため、イメージの読み取りが必要
+gcloud artifacts repositories add-iam-policy-binding pptx-differ --location="$REGION" \
+  --member="serviceAccount:$(sa pptx-budget)" --role=roles/artifactregistry.reader
 
 # デプロイと自動停止は、新しいリビジョンを pptx-run として動かすため actAs が必要
 for who in pptx-deploy pptx-budget; do
@@ -180,7 +186,7 @@ echo "GCP_WIF_PROVIDER=projects/$PROJECT_NUMBER/locations/global/workloadIdentit
 gcloud pubsub topics create budget-alerts
 
 # 予算: 50%・90% で請求先の管理者にメール、100% で自動停止
-gcloud billing budgets create --billing-account="$BILLING_ACCOUNT" --display-name=pptx-differ \
+gcloud billing budgets create --billing-account="$BILLING_ACCOUNT" --display-name=pptx-differ --billing-project="$PROJECT_ID" \
   --budget-amount=500JPY --filter-projects="projects/$PROJECT_ID" \
   --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 \
   --notifications-rule-pubsub-topic="projects/$PROJECT_ID/topics/budget-alerts"
@@ -188,8 +194,9 @@ gcloud billing budgets create --billing-account="$BILLING_ACCOUNT" --display-nam
 # 自動停止の関数（ops/budget-guard）
 gcloud functions deploy budget-guard --gen2 --region="$REGION" --runtime=python312 \
   --source=ops/budget-guard --entry-point=handle --trigger-topic=budget-alerts \
-  --service-account="$(sa pptx-budget)" --max-instances=1 \
+  --service-account="$(sa pptx-budget)" --trigger-service-account="$(sa pptx-budget)" --max-instances=1 \
   --set-env-vars="SERVICE_NAME=projects/$PROJECT_ID/locations/$REGION/services/pptx-differ"
+gcloud functions add-invoker-policy-binding budget-guard --region="$REGION" --member="serviceAccount:$(sa pptx-budget)"
 
 # 毎月1日 0:05（日本時間）に再開
 gcloud scheduler jobs create pubsub pptx-resume --location="$REGION" \
@@ -197,7 +204,7 @@ gcloud scheduler jobs create pubsub pptx-resume --location="$REGION" \
 ```
 
 - 予算の通貨は課金アカウントの通貨に合わせる（日本の課金アカウントなら JPY）
-- 関数のデプロイ時に、Eventarc 用の権限付与を聞かれたら承認する
+- 予算の作成で課金の API の利用先を聞かれたら `--billing-project="$PROJECT_ID"` を付ける
 
 ## 8. 公開前の確認
 

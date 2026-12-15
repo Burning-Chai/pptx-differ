@@ -132,7 +132,7 @@ class FirestoreUsage:
     def _auth(self) -> str:
         if time.time() > self._token_exp - 60:  # Cloud Run のメタデータサーバーから取得
             req = urllib.request.Request(
-                "http://metadata.google.internal/computeMetadata/v1/instance/service-account/token",
+                "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
                 headers={"Metadata-Flavor": "Google"})
             with urllib.request.urlopen(req, timeout=5) as res:
                 tok = json.load(res)
@@ -146,6 +146,7 @@ class FirestoreUsage:
             return json.load(res)
 
     def get(self, month: str, day: str) -> tuple[int, int]:
+        self._auth()  # 認証の失敗は外へ投げる（下の「記録なし＝404」と混同しない）
         try:
             fields = self._call(f"{self.url}/usage/{month}").get("fields", {})
         except HTTPError as e:

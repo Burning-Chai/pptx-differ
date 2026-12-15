@@ -109,6 +109,15 @@ async def require_origin(request: Request, call_next):
     return await call_next(request)
 
 
+def _paused() -> str | None:
+    """上限のチェック. チェック自体ができないときは、費用を守るため安全側に倒して止める."""
+    try:
+        return guard.paused_message()
+    except Exception as e:
+        log.error("usage check failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
+        return "一時的に利用できません。しばらくしてからお試しください。"
+
+
 def _ip(request: Request) -> str:
     return guard.client_ip(request.headers, request.client.host if request.client else "")
 
@@ -143,7 +152,7 @@ async def version():
 
 @app.get("/")
 async def index(request: Request):
-    if msg := guard.paused_message():
+    if msg := _paused():
         return paused_page(msg)
     if not guard.pass_ok(request.cookies.get(guard.PASS_COOKIE)):
         return RedirectResponse("/verify", 303)
@@ -187,7 +196,7 @@ async def diff(
     all: bool = Query(False, description="全スライドを表示する場合 true"),
     all_form: bool = Form(False, alias="all"),
 ):
-    if msg := guard.paused_message():
+    if msg := _paused():
         return paused_page(msg)
     if not guard.pass_ok(request.cookies.get(guard.PASS_COOKIE)):
         return simple_page('<h1>確認の有効期限が切れました</h1><p><a href="/verify">もう一度確認する</a></p>', 403)
@@ -214,5 +223,9 @@ async def diff(
         log.error("diff failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
         return message_page("エラー", "処理に失敗しました。ファイルが壊れていないか確認してください。", 500)
 
-    guard.record_egress(len(report.encode()))
+    try:
+        guard.record_egress(len(report.encode()))
+    except Exception as e:
+        # 記録に失敗しても、作ったレポートは返す（次のリクエストの上限チェックで止まる）
+        log.error("usage record failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
     return page(report)

@@ -56,6 +56,7 @@ class SlideChange:
     status: str  # "modified" | "added" | "deleted"
     shape_changes: list[ShapeChange] = field(default_factory=list)
     moved: bool = False
+    visibility: str = ""  # 表示/非表示の切り替え（例: "表示 → 非表示"）
 
 
 @dataclass
@@ -289,6 +290,8 @@ def extract_structural_diff(
             diff.slides.append(SlideChange(pos, "deleted"))
         else:
             changes = _diff_slide(old_slides[a.old_index], new_slides[a.new_index])
-            if changes or a.moved:
-                diff.slides.append(SlideChange(pos, "modified", changes, a.moved))
+            label = lambda hidden: "非表示" if hidden else "表示"
+            visibility = f"{label(a.old_hidden)} → {label(a.new_hidden)}" if a.old_hidden != a.new_hidden else ""
+            if changes or a.moved or visibility:
+                diff.slides.append(SlideChange(pos, "modified", changes, a.moved, visibility))
     return diff

@@ -124,6 +124,24 @@ def main():
     boxes = _diff_boxes(lines(["alpha", "beta", "gamma"]), lines(["NEW", "alpha", "beta", "gamma"]))
     assert len(boxes) == 1 and boxes[0][3] < 60, boxes
 
+    # 非表示スライド: 画像の数がスライドの数と一致し（番号がずれない）、表示の切り替えを検出する
+    from diff.visual import _pptx_to_images
+    def hidden_deck(path, hidden_idx):
+        _deck(path, [{"paras": [P("スライドA")]}, {"paras": [P("スライドB")]}, {"paras": [P("スライドC")]}])
+        prs = Presentation(path)
+        for k in hidden_idx:
+            prs.slides[k]._element.set("show", "0")
+        prs.save(path)
+        return path
+    ho = hidden_deck(tmp / "h_old.pptx", [1])      # B が非表示
+    hn = hidden_deck(tmp / "h_new.pptx", [2])      # B を表示に戻し、C を非表示に
+    work = tmp / "render"; work.mkdir()
+    assert len(_pptx_to_images(ho, work, "old")) == 3, "非表示スライドも画像にする"
+    al = align_slides(ho, hn)
+    assert [(a.old_hidden, a.new_hidden) for a in al] == [(False, False), (True, False), (False, True)], al
+    vis = {s.slide_number: s.visibility for s in extract_structural_diff(ho, hn, al).slides}
+    assert vis == {2: "非表示 → 表示", 3: "表示 → 非表示"}, vis
+
     print("OK")
 
 

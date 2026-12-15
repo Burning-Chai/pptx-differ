@@ -22,6 +22,12 @@ class SlideAlignment:
     old_index: int | None  # 0-based, None = added
     new_index: int | None  # 0-based, None = deleted
     moved: bool = False
+    old_hidden: bool = False  # 非表示スライド（スライドショーで飛ばされる）か
+    new_hidden: bool = False
+
+
+def is_hidden(slide) -> bool:
+    return slide._element.get("show") in ("0", "false")
 
 
 def _signature(slide) -> tuple[str, frozenset[str]]:
@@ -99,4 +105,7 @@ def align_slides(old_path: Path, new_path: Path) -> list[SlideAlignment]:
         if best and sim[d.old_index][best.new_index] >= MOVE_SIM:
             best.old_index, best.moved = d.old_index, True
             out.remove(d)
+    for a in out:
+        a.old_hidden = a.old_index is not None and is_hidden(old_slides[a.old_index])
+        a.new_hidden = a.new_index is not None and is_hidden(new_slides[a.new_index])
     return out

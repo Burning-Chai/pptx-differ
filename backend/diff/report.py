@@ -22,6 +22,7 @@ h1 { text-align: center; margin-bottom: 24px; }
 .badge-changed { background: #e2e3f5; color: #383d81; }
 .badge-moved { background: #d1ecf1; color: #0c5460; }
 .badge-unchanged { background: #eee; color: #666; }
+.badge-hidden { background: #555; color: #fff; }
 .summary { text-align: center; margin-bottom: 20px; color: #555; }
 .shape-change { margin-bottom: 12px; }
 .shape-name { font-weight: 600; font-size: .9rem; margin-bottom: 4px; }
@@ -121,10 +122,12 @@ _SHAPE_STATUS = {"added": "追加", "deleted": "削除", "modified": "変更"}
 
 
 def _render_text_changes(slide_change: SlideChange | None) -> str:
-    if not slide_change or not slide_change.shape_changes:
+    if not slide_change or not (slide_change.shape_changes or slide_change.visibility):
         return ""
 
     parts = ['<div class="text-changes">', "<h3>テキスト・オブジェクト変更</h3>"]
+    if slide_change.visibility:
+        parts.append(f'<div class="text-change">スライドの表示設定：{html.escape(slide_change.visibility)}</div>')
     for sc in slide_change.shape_changes:
         parts.append(f'<div class="shape-change shape-{sc.status}">')
         parts.append(f'<div class="shape-name">{html.escape(sc.shape_name)}'
@@ -188,7 +191,7 @@ def report_body(
         sv = visual_by_num.get(num)
         has_visual = sv is not None and sv.has_diff
         if sc:
-            status = sc.status if (sc.shape_changes or sc.status != "modified") else ("changed" if has_visual else "unchanged")
+            status = sc.status if (sc.shape_changes or sc.visibility or sc.status != "modified") else ("changed" if has_visual else "unchanged")
         else:
             status = "changed" if has_visual else "unchanged"
         counts[status] = counts.get(status, 0) + 1
@@ -201,6 +204,8 @@ def report_body(
         badges = f'<span class="badge badge-{status}">{_STATUS_LABEL[status]}</span>'
         if a.moved:
             badges += '<span class="badge badge-moved">移動</span>'
+        if (a.new_hidden if a.new_index is not None else a.old_hidden):
+            badges += '<span class="badge badge-hidden">非表示</span>'
         cards.append("\n".join([
             '<div class="slide-card">',
             f"<h2>{_title(a)}{badges}</h2>",

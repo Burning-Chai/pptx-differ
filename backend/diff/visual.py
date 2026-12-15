@@ -45,7 +45,8 @@ def _pptx_to_images(pptx_path: Path, output_dir: Path, prefix: str) -> list[Path
         [
             "libreoffice",
             "--headless",
-            "--convert-to", "pdf",
+            # 非表示スライドも出力する. 省くと python-pptx のスライド番号と画像の番号がずれる
+            "--convert-to", 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}',
             "--outdir", str(output_dir),
             str(pptx_path),
         ],

@@ -63,7 +63,7 @@ jobs:
             --service-account="pptx-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --use-http2 \
             --min-instances=0 --max-instances=1 --concurrency=1 \
-            --cpu=1 --memory=2Gi --timeout=120 \
+            --cpu=1 --memory=2Gi --timeout=600 \
             --allow-unauthenticated \
             --update-env-vars="FIRESTORE_PROJECT=${{ vars.GCP_PROJECT_ID }},TURNSTILE_SITEKEY=${{ vars.TURNSTILE_SITEKEY }},GIT_COMMIT=$GITHUB_SHA,IMAGE_DIGEST=${{ steps.push.outputs.digest }}" \
             --update-secrets="ORIGIN_SECRET=origin-secret:latest,TURNSTILE_SECRET=turnstile-secret:latest,COOKIE_KEY=cookie-key:latest"

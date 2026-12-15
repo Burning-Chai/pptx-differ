@@ -51,6 +51,9 @@ h1 { text-align: center; margin-bottom: 24px; }
 .font-change { font-size: .8rem; color: #666; margin-top: 2px; }
 .no-diff { text-align: center; padding: 40px; color: #999; }
 .footer { text-align: center; font-size: .85rem; color: #888; }
+#progress { text-align: center; color: #666; font-size: .9rem; }
+#progress .tick { color: #aaa; font-size: .8rem; margin: 2px 0; }
+#progress .error { color: #c0392b; font-weight: 600; }
 .footer a { color: #007bff; }
 """
 
@@ -164,7 +167,17 @@ def generate_report(
     alignments: list,
     show_all: bool = False,
 ) -> str:
-    """HTML レポートを組み立てて返す."""
+    """HTML レポート全体を返す（頭 + 本体）."""
+    return report_head() + report_body(structural, visual, alignments, show_all)
+
+
+def report_body(
+    structural: StructuralDiff,
+    visual: VisualDiff,
+    alignments: list,
+    show_all: bool = False,
+) -> str:
+    """レポートの本体（サマリー・スライドカード・末尾）. ストリーミングでは処理中の表示の後に送る."""
     struct_by_num = {s.slide_number: s for s in structural.slides}
     visual_by_num = {s.slide_number: s for s in visual.slides}
 
@@ -199,10 +212,18 @@ def generate_report(
     labels = {**_STATUS_LABEL, "moved": "移動"}
     summary = " / ".join(f"{labels[k]}: {counts[k]}" for k in ("modified", "changed", "added", "deleted", "moved", "unchanged") if counts.get(k))
     body = f'<div class="summary">{summary}</div>' + ("\n".join(cards) or '<div class="no-diff">差分はありません</div>')
-    return _wrap_html(body)
+    return body + REPORT_TAIL
 
 
-def _wrap_html(body: str) -> str:
+# 末尾のスクリプトは固定なので、ストリーミングで先にヘッダを送るときも CSP のハッシュを計算できる
+REPORT_TAIL = f"""
+<p class="footer"><a href="/">別のファイルを比較する</a> ・ <a href="/about">このサービスについて</a></p>
+<script>{_JS}</script>
+</body>
+</html>"""
+
+
+def report_head() -> str:
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -213,8 +234,4 @@ def _wrap_html(body: str) -> str:
 </head>
 <body>
 <h1>PPTX 差分レポート</h1>
-{body}
-<p class="footer"><a href="/">別のファイルを比較する</a> ・ <a href="/about">このサービスについて</a></p>
-<script>{_JS}</script>
-</body>
-</html>"""
+"""

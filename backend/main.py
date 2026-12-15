@@ -6,15 +6,17 @@ import logging
 import os
 import re
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
+import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 import guard
 from diff.matching import align_slides
-from diff.report import generate_report
+from diff.report import REPORT_TAIL, report_body, report_head
 from diff.structural import extract_structural_diff
 from diff.visual import extract_visual_diff
 
@@ -25,6 +27,7 @@ MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "50"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 FRONTEND = Path(os.getenv("FRONTEND_DIR", "/app/frontend"))
 TURNSTILE_ORIGIN = "https://challenges.cloudflare.com"
+HEARTBEAT_SEC = 10  # 処理中、この間隔で経過時間を送り、途中の経路に「応答がない」と判断させない
 
 # LibreOffice は並列実行すると競合するためロックで直列化
 _soffice_lock = asyncio.Lock()
@@ -34,11 +37,12 @@ _rate = guard.RateLimiter()
 # ---------- HTML 応答と CSP ----------
 
 
-def page(content: str, status: int = 200, allow_turnstile: bool = False) -> HTMLResponse:
-    """CSP 付きの HTML 応答. インラインスクリプトはハッシュで許可し、外部スクリプトは読ませない.
+def security_headers(content: str, allow_turnstile: bool = False) -> dict[str, str]:
+    """CSP などのヘッダ. インラインスクリプトはハッシュで許可し、外部スクリプトは読ませない.
 
     ファイルを扱うページ（トップ・レポート）では外部スクリプトを一切許可しないことで、
     アップロードしたファイルやレポートを第三者のコードが読めないことを保証する.
+    content にはそのページで使うインラインスクリプトがすべて含まれている必要がある.
     """
     hashes = [
         "'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
@@ -56,12 +60,16 @@ def page(content: str, status: int = 200, allow_turnstile: bool = False) -> HTML
     ]
     if allow_turnstile:
         csp.append(f"frame-src {TURNSTILE_ORIGIN}")
-    return HTMLResponse(content, status_code=status, headers={
+    return {
         "Content-Security-Policy": "; ".join(csp),
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
-    })
+    }
+
+
+def page(content: str, status: int = 200, allow_turnstile: bool = False) -> HTMLResponse:
+    return HTMLResponse(content, status_code=status, headers=security_headers(content, allow_turnstile))
 
 
 _SIMPLE = """<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
@@ -203,29 +211,83 @@ async def diff(
     if not _rate.allow(_ip(request)):
         return message_page("回数の上限です", "短時間に多く使われたため、少し時間をおいてからお試しください（10分に5回、1日に20回まで）。", 429)
 
+    tmpdir = tempfile.TemporaryDirectory()  # 途中で切断されても、ここか finalizer で必ず消える
     try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            old_path, new_path = tmp / "old.pptx", tmp / "new.pptx"
-            await _save_upload(old_file, old_path)
-            await _save_upload(new_file, new_path)
-
-            alignments = align_slides(old_path, new_path)
-            structural = extract_structural_diff(old_path, new_path, alignments)
-            async with _soffice_lock:
-                visual = await asyncio.to_thread(extract_visual_diff, old_path, new_path, tmp, alignments)
-            report = generate_report(structural, visual, alignments, show_all=all or all_form)
-    except HTTPException:
+        tmp = Path(tmpdir.name)
+        old_path, new_path = tmp / "old.pptx", tmp / "new.pptx"
+        await _save_upload(old_file, old_path)
+        await _save_upload(new_file, new_path)
+    except BaseException:
+        tmpdir.cleanup()
         raise
-    except Exception as e:
-        # 例外メッセージにはファイルの内容が含まれうるので、ログにも応答にも出さない（型とスタックだけ）.
-        # ここで握りつぶすのは、外に投げるとサーバー（Hypercorn）がメッセージ付きでログに出すため
-        log.error("diff failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
-        return message_page("エラー", "処理に失敗しました。ファイルが壊れていないか確認してください。", 500)
+
+    show_all = all or all_form
+    headers = security_headers(REPORT_TAIL)
+    return StreamingResponse(_stream_report(tmpdir, old_path, new_path, show_all), media_type="text/html; charset=utf-8", headers=headers)
+
+
+async def _wait(task: asyncio.Task, started: float):
+    """task が終わるまで、HEARTBEAT_SEC ごとに経過時間の行を返す."""
+    while not (await asyncio.wait({task}, timeout=HEARTBEAT_SEC))[0]:
+        yield f'<p class="tick">処理中…（{int(time.monotonic() - started)}秒経過）</p>\n'
+
+
+async def _settle(task: asyncio.Task) -> None:
+    """切断されても task（スレッドは止められない）が終わるまで待つ.
+    例外は回収して型だけ記録する（放置すると asyncio がメッセージ付きでログに出す）."""
+    with anyio.CancelScope(shield=True):
+        await asyncio.wait({task})
+    if not task.cancelled() and (e := task.exception()):
+        log.error("background task failed after disconnect: %s", type(e).__name__)
+
+
+def _structural(old_path: Path, new_path: Path):
+    alignments = align_slides(old_path, new_path)
+    return alignments, extract_structural_diff(old_path, new_path, alignments)
+
+
+async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool):
+    """進み具合を少しずつ送り、最後にレポートを送る. サーバーには何も残さない."""
+    started, sent = time.monotonic(), 0
+    task: asyncio.Task | None = None
+
+    def out(html_text: str) -> bytes:
+        nonlocal sent
+        data = html_text.encode()
+        sent += len(data)
+        return data
 
     try:
-        guard.record_egress(len(report.encode()))
+        yield out(report_head() + '<div id="progress"><p>ファイルを受け取りました。スライドの対応を調べています…</p>\n')
+        task = asyncio.create_task(asyncio.to_thread(_structural, old_path, new_path))
+        async for tick in _wait(task, started):
+            yield out(tick)
+        alignments, structural = task.result()
+
+        yield out("<p>スライドを画像に変換して比べています…（大きなファイルでは数分かかります）</p>\n")
+        async with _soffice_lock:
+            task = asyncio.create_task(asyncio.to_thread(extract_visual_diff, old_path, new_path, Path(tmpdir.name), alignments))
+            try:
+                async for tick in _wait(task, started):
+                    yield out(tick)
+            except BaseException:
+                # 途中で切断されても、裏の変換が終わるまでロックを持つ.
+                # 先に外すと次のリクエストの LibreOffice と同時に動いて競合する
+                await _settle(task)
+                raise
+            visual = task.result()
+
+        yield out('</div><style>#progress{display:none}</style>\n' + report_body(structural, visual, alignments, show_all))
     except Exception as e:
-        # 記録に失敗しても、作ったレポートは返す（次のリクエストの上限チェックで止まる）
-        log.error("usage record failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
-    return page(report)
+        # 例外メッセージにはファイルの内容が含まれうるので、ログにも応答にも出さない（型とスタックだけ）
+        log.error("diff failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
+        yield out('<p class="error">処理に失敗しました。ファイルが壊れていないか確認してください。</p></div>' + REPORT_TAIL)
+    finally:
+        if task and not task.done():  # 構造差分の途中で切断された場合も、終わってから消す
+            await _settle(task)
+        tmpdir.cleanup()
+        try:
+            guard.record_egress(sent)
+        except Exception as e:
+            # 記録に失敗しても利用者への応答には影響させない（次のリクエストの上限チェックで止まる）
+            log.error("usage record failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))

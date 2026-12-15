@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter
 
-SOFFICE_TIMEOUT = int(os.getenv("SOFFICE_TIMEOUT", "60"))
+SOFFICE_TIMEOUT = int(os.getenv("SOFFICE_TIMEOUT", "240"))  # 1ファイルあたり. 大きな資料の変換に余裕を持たせる
 SLIDE_DPI = int(os.getenv("SLIDE_DPI", "100"))
 WEBP_QUALITY = 80
 DIFF_THRESHOLD = 15

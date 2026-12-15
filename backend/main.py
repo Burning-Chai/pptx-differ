@@ -128,6 +128,13 @@ def _paused() -> str | None:
         return "一時的に利用できません。しばらくしてからお試しください。"
 
 
+def _display_name(upload: UploadFile) -> str:
+    """レポートに表示するファイル名. パスと制御文字を除き、長すぎれば切る（保存・ログには使わない）."""
+    name = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if c.isprintable())
+    return name if len(name) <= 120 else name[:117] + "…"
+
+
 def _ip(request: Request) -> str:
     return guard.client_ip(request.headers, request.client.host if request.client else "")
 
@@ -226,8 +233,9 @@ async def diff(
         raise
 
     show_all = all or all_form
+    names = (_display_name(old_file), _display_name(new_file))
     headers = security_headers(REPORT_TAIL)
-    return StreamingResponse(_stream_report(tmpdir, old_path, new_path, show_all), media_type="text/html; charset=utf-8", headers=headers)
+    return StreamingResponse(_stream_report(tmpdir, old_path, new_path, show_all, names), media_type="text/html; charset=utf-8", headers=headers)
 
 
 async def _wait(task: asyncio.Task, started: float):
@@ -250,7 +258,7 @@ def _structural(old_path: Path, new_path: Path):
     return alignments, extract_structural_diff(old_path, new_path, alignments)
 
 
-async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool):
+async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool, names: tuple[str, str]):
     """進み具合を少しずつ送り、最後にレポートを送る. サーバーには何も残さない."""
     global _active_diffs
     _active_diffs += 1  # 送信が始まってから数える（始まらなかった応答で数がずれないように）
@@ -264,7 +272,7 @@ async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool)
         return data
 
     try:
-        yield out(report_head() + '<div id="progress"><p>ファイルを受け取りました。スライドの対応を調べています…</p>\n')
+        yield out(report_head(*names) + '<div id="progress"><p>ファイルを受け取りました。スライドの対応を調べています…</p>\n')
         task = asyncio.create_task(asyncio.to_thread(_structural, old_path, new_path))
         async for tick in _wait(task, started):
             yield out(tick)
@@ -299,7 +307,7 @@ async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool)
         finally:
             _soffice_lock.release()
 
-        yield out('</div><style>#progress{display:none}</style>\n' + report_body(structural, visual, alignments, show_all))
+        yield out('</div><style>#progress{display:none}</style>\n' + report_body(structural, visual, alignments, show_all, *names))
     except Exception as e:
         # 例外メッセージにはファイルの内容が含まれうるので、ログにも応答にも出さない（型とスタックだけ）
         log.error("diff failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))

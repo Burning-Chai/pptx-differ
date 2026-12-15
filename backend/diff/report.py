@@ -24,6 +24,32 @@ h1 { text-align: center; margin-bottom: 24px; }
 .badge-unchanged { background: #eee; color: #666; }
 .badge-hidden { background: #555; color: #fff; }
 .summary { text-align: center; margin-bottom: 20px; color: #555; }
+.files { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #ddd; margin: -20px -20px 20px; padding: 8px 20px; text-align: center; font-size: .9rem; box-shadow: 0 2px 4px rgba(0,0,0,.05); overflow-wrap: anywhere; }
+.files .tag { display: inline-block; padding: 0 6px; margin-right: 4px; border-radius: 3px; font-size: .75rem; color: #fff; }
+.files .tag-old { background: #c0392b; } .files .tag-new { background: #1e8449; }
+.files .arrow { margin: 0 10px; color: #999; }
+.print-files { display: none; }
+.print-btn { margin-left: 12px; padding: 3px 12px; background: #fff; color: #007bff; border: 1px solid #007bff; border-radius: 4px; cursor: pointer; font-size: .8rem; }
+.print-btn:hover { background: #e8f1ff; }
+/* 印刷・PDF 保存: 1スライドの差分 = 1ページ */
+@page { size: A4 landscape; margin: 10mm; }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; padding: 0; font-size: 11px; }
+  h1 { font-size: 1.2rem; margin-bottom: 6px; }
+  .files { position: static; margin: 0 0 6px; padding: 4px 0; box-shadow: none; }
+  .summary { margin-bottom: 0; }
+  .print-btn, .blink-btn, .footer, #progress { display: none !important; }
+  .slide-card { break-inside: avoid; box-shadow: none; border: none; border-radius: 0; padding: 0; margin: 0; }
+  .slide-card ~ .slide-card { break-before: page; }  /* 最初の1枚はタイトルと同じページに */
+  .print-files { display: block; color: #888; font-size: .75rem; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .summary + .slide-card .print-files { display: none; }  /* 1ページ目は上部の帯で足りる */
+  .images { grid-template-columns: 1fr 1fr !important; gap: 8px; margin-bottom: 8px; }
+  .images img { max-height: 105mm; width: auto; margin: 0 auto; }
+  .stage.blinking .old-overlay { display: none; }
+  .stage.blinking .box { display: block; }
+  .text-change { break-inside: avoid; }
+}
 .shape-change { margin-bottom: 12px; }
 .shape-name { font-weight: 600; font-size: .9rem; margin-bottom: 4px; }
 .label-tag { font-size: .75rem; background: #e9ecef; padding: 1px 6px; border-radius: 3px; }
@@ -61,6 +87,9 @@ h1 { text-align: center; margin-bottom: 24px; }
 # CSP でインラインのイベントハンドラは使えないため addEventListener で登録する.
 # ブリンク用の旧画像は、旧の列の画像を使い回す（同じ画像を2回埋め込まない）
 _JS = """\
+document.querySelectorAll('.print-btn').forEach(function (btn) {
+  btn.addEventListener('click', function () { window.print(); });
+});
 document.querySelectorAll('.blink-btn').forEach(function (btn) {
   btn.addEventListener('click', function () {
     var card = btn.closest('.slide-card');
@@ -169,9 +198,15 @@ def generate_report(
     visual: VisualDiff,
     alignments: list,
     show_all: bool = False,
+    old_name: str = "",
+    new_name: str = "",
 ) -> str:
     """HTML レポート全体を返す（頭 + 本体）."""
-    return report_head() + report_body(structural, visual, alignments, show_all)
+    return report_head(old_name, new_name) + report_body(structural, visual, alignments, show_all, old_name, new_name)
+
+
+def _files_line(old_name: str, new_name: str) -> str:
+    return f"旧：{html.escape(old_name or '（不明）')} ／ 新：{html.escape(new_name or '（不明）')}"
 
 
 def report_body(
@@ -179,8 +214,11 @@ def report_body(
     visual: VisualDiff,
     alignments: list,
     show_all: bool = False,
+    old_name: str = "",
+    new_name: str = "",
 ) -> str:
     """レポートの本体（サマリー・スライドカード・末尾）. ストリーミングでは処理中の表示の後に送る."""
+    print_files = f'<div class="print-files">{_files_line(old_name, new_name)}</div>'
     struct_by_num = {s.slide_number: s for s in structural.slides}
     visual_by_num = {s.slide_number: s for s in visual.slides}
 
@@ -208,6 +246,7 @@ def report_body(
             badges += '<span class="badge badge-hidden">非表示</span>'
         cards.append("\n".join([
             '<div class="slide-card">',
+            print_files,  # 印刷時だけ、各ページの上にファイル名を出す
             f"<h2>{_title(a)}{badges}</h2>",
             _render_images(sv),
             _render_text_changes(sc),
@@ -216,7 +255,8 @@ def report_body(
 
     labels = {**_STATUS_LABEL, "moved": "移動"}
     summary = " / ".join(f"{labels[k]}: {counts[k]}" for k in ("modified", "changed", "added", "deleted", "moved", "unchanged") if counts.get(k))
-    body = f'<div class="summary">{summary}</div>' + ("\n".join(cards) or '<div class="no-diff">差分はありません</div>')
+    btn = '<button type="button" class="print-btn">印刷・PDF で保存（1スライド＝1ページ）</button>' if cards else ""
+    body = f'<div class="summary">{summary}{btn}</div>' + ("\n".join(cards) or '<div class="no-diff">差分はありません</div>')
     return body + REPORT_TAIL
 
 
@@ -228,15 +268,19 @@ REPORT_TAIL = f"""
 </html>"""
 
 
-def report_head() -> str:
+def report_head(old_name: str = "", new_name: str = "") -> str:
+    # タイトルは PDF に保存するときのファイル名の初期値になる
+    stem = lambda n: (n or "").rsplit(".", 1)[0]
+    title = f"差分 {stem(old_name)} → {stem(new_name)}" if old_name or new_name else "PPTX 差分レポート"
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PPTX 差分レポート</title>
+<title>{html.escape(title)}</title>
 <style>{_CSS}</style>
 </head>
 <body>
+<div class="files"><span class="tag tag-old">旧</span>{html.escape(old_name or "（不明）")}<span class="arrow">→</span><span class="tag tag-new">新</span>{html.escape(new_name or "（不明）")}</div>
 <h1>PPTX 差分レポート</h1>
 """

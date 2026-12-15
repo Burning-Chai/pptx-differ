@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 SOFFICE_TIMEOUT = int(os.getenv("SOFFICE_TIMEOUT", "240"))  # 1ファイルあたり. 大きな資料の変換に余裕を持たせる
 SLIDE_DPI = int(os.getenv("SLIDE_DPI", "100"))
@@ -154,12 +154,19 @@ def _diff_boxes(old_img: Image.Image, new_img: Image.Image) -> list[tuple[int, i
     return out
 
 
-def _compute_boxes(old_img: Image.Image, new_img: Image.Image) -> list[tuple[float, float, float, float]]:
-    """差分領域を、新画像に重ねて描くための % 座標 (left, top, width, height) で返す."""
+def _compute_boxes(old_img: Image.Image, new_img: Image.Image, masks=()) -> list[tuple[float, float, float, float]]:
+    """差分領域を、新画像に重ねて描くための % 座標 (left, top, width, height) で返す.
+
+    masks（スライドに対する割合の矩形）は、旧・新の両方で白く塗ってから比べる（スライド番号・日付）.
+    """
     w, h = max(old_img.width, new_img.width), max(old_img.height, new_img.height)
     old_c = Image.new("RGB", (w, h), (255, 255, 255)); old_c.paste(old_img, (0, 0))
     new_c = Image.new("RGB", (w, h), (255, 255, 255)); new_c.paste(new_img, (0, 0))
     pad = 4
+    for img in (old_c, new_c):
+        draw = ImageDraw.Draw(img)
+        for ml, mt, mw, mh in masks:
+            draw.rectangle([ml * w - pad, mt * h - pad, (ml + mw) * w + pad, (mt + mh) * h + pad], fill=(255, 255, 255))
     out = []
     for x0, y0, x1, y1 in _diff_boxes(old_c, new_c):
         x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + 1 + pad), min(h, y1 + 1 + pad)
@@ -186,7 +193,7 @@ def extract_visual_diff(
     result = VisualDiff()
     for pos, a in enumerate(alignments, start=1):
         old_img, new_img = load(old_images, a.old_index), load(new_images, a.new_index)
-        boxes = _compute_boxes(old_img, new_img) if old_img and new_img else []
+        boxes = _compute_boxes(old_img, new_img, a.old_masks + a.new_masks) if old_img and new_img else []
         result.slides.append(SlideVisual(
             slide_number=pos,
             old_image_b64=_image_to_b64(old_img) if old_img else None,

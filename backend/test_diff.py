@@ -142,6 +142,33 @@ def main():
     vis = {s.slide_number: s.visibility for s in extract_structural_diff(ho, hn, al).slides}
     assert vis == {2: "非表示 → 表示", 3: "表示 → 非表示"}, vis
 
+    # スライド番号・日付の自動フィールド: 値が変わってもテキストの差分にせず、画像では範囲を塗って比べる
+    from lxml import etree
+    from diff.structural import auto_field_rects
+    from diff.visual import _compute_boxes
+    A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    def field_deck(path, num, date):
+        prs = Presentation()
+        sl = prs.slides.add_slide(prs.slide_layouts[6])
+        sl.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1)).text_frame.text = "本文"
+        tb = sl.shapes.add_textbox(Inches(8), Inches(6.8), Inches(1.5), Inches(0.5))
+        p_el = tb.text_frame.paragraphs[0]._p
+        for typ, val in (("slidenum", num), ("datetime1", date)):
+            fld = etree.SubElement(p_el, f"{{{A}}}fld", id="{11111111-2222-3333-4444-555555555555}", type=typ)
+            etree.SubElement(fld, f"{{{A}}}t").text = val
+        prs.save(path)
+        return path
+    fo = field_deck(tmp / "f_old.pptx", "2", "2026/12/05")
+    fn = field_deck(tmp / "f_new.pptx", "3", "2026/12/16")
+    assert extract_structural_diff(fo, fn).slides == [], "番号・日付の値の違いは差分にしない"
+    rects = auto_field_rects(Presentation(fo).slides[0], Presentation(fo).slide_width, Presentation(fo).slide_height)
+    assert len(rects) == 1 and abs(rects[0][0] - 0.8) < 0.01, rects  # 左から 8/10 インチの位置
+    a, b = Image.new("RGB", (1000, 750), "white"), Image.new("RGB", (1000, 750), "white")
+    ImageDraw.Draw(b).text((820, 700), "3", fill="black")             # 番号の範囲の中だけ違う
+    assert _compute_boxes(a, b, rects) == [], "番号の範囲は塗ってから比べる"
+    ImageDraw.Draw(b).rectangle([100, 100, 150, 150], fill="black")  # 範囲の外の変更は検出する
+    assert len(_compute_boxes(a, b, rects)) == 1
+
     print("OK")
 
 

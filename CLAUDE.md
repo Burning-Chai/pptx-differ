@@ -113,12 +113,14 @@ Turnstile による人間確認。成功すると署名付きの Cookie（30分�
 - shapeの追加・削除・画像差し替え・位置/サイズ変更（1pt超）を検出
 - 段落列を SequenceMatcher でアライメントしてから、段落内は文字単位で差分
 - フォント属性（name / size / bold / italic / color）は1文字単位で比較（run分割による誤検出なし）
+- スライド番号・日付の自動フィールド（`<a:fld type="slidenum">`、`type="datetime…"`）は値ではなく固定の記号で比べる（スライドの増減や開いた日で値が変わるため）。手打ちの番号は区別できない
+- 非表示スライドも比較対象。バッジで示し、表示/非表示の切り替えは変更として扱う
 
 ### ビジュアル差分 (`visual.py`)
 
-1. LibreOffice headless で .pptx → PDF 変換
+1. LibreOffice headless で .pptx → PDF 変換（`ExportHiddenSlides` で非表示スライドも出力。省くと python-pptx のスライド番号と画像の番号がずれる）
 2. pdftoppm で PDF → PNG（100 dpi）
-3. Pillow で2画像のピクセル差分を取得
+3. Pillow で2画像のピクセル差分を取得。スライド番号・日付の自動フィールドを含む図形の範囲は、旧・新の両方で白く塗ってから比べる（LibreOffice は番号を実際の位置で、日付を変換した日で描き直すため）
 4. 閾値15以上（RGB各チャネルの最大差）の変化ピクセルをdilate → 8pxグリッドで近接ごとに連結成分化 → 領域ごとにBounding Box
 5. 各枠の横幅で画像全高の画素行を SequenceMatcher でアライメントし、上下にずれただけの行を除外（段落挿入で下がずれても挿入行だけが枠に残る）。SSIMは検証の結果、LibreOfficeの描画が決定的でノイズ除去の効果がなく、ずれにも効かないため不採用
 6. 差分領域を % 座標で返し、ブラウザ側で新画像の上に CSS で赤枠を重ねる

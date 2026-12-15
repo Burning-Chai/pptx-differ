@@ -87,6 +87,14 @@ def _font_tuple(font) -> tuple:
     return (font.name, font.size.pt if font.size else None, font.bold, font.italic, _color_to_str(font.color))
 
 
+def is_auto_field(el) -> bool:
+    """スライド番号・日付の自動フィールド. ページの増減や開いた日で値が変わるので比較から外す."""
+    return el.tag.endswith("}fld") and (el.get("type", "") == "slidenum" or el.get("type", "").startswith("datetime"))
+
+
+AUTO_FIELD_TEXT = {"slidenum": "〈番号〉", "datetime": "〈日付〉"}
+
+
 def _para(p, label: str = "") -> Para:
     """段落テキストと1文字ごとの属性を組み立てる（改行 <a:br> も1文字として扱う）."""
     text, attrs = [], []
@@ -96,6 +104,8 @@ def _para(p, label: str = "") -> Para:
         else:  # a:r / a:fld
             run = _Run(el, p)
             t, a = run.text, _font_tuple(run.font)
+            if is_auto_field(el):  # 値ではなく固定の記号で比べる
+                t = AUTO_FIELD_TEXT["slidenum" if el.get("type") == "slidenum" else "datetime"]
         text.append(t)
         attrs += [a] * len(t)
     return Para("".join(text), attrs, label)
@@ -130,6 +140,25 @@ def shape_paragraphs(shape) -> list[Para]:
                 out.append(Para(f"{s.name}: {vals}", [], "グラフ"))
         return out
     return []
+
+
+def auto_field_rects(slide, slide_w: int, slide_h: int) -> list[tuple[float, float, float, float]]:
+    """スライド番号・日付を含む図形の範囲を、スライドに対する割合 (left, top, width, height) で返す.
+
+    画像の比較で、この範囲を旧・新の両方で塗りつぶしてから差分を取るのに使う.
+    """
+    # ponytail: グループ内の図形はグループ内の座標なので位置がずれうる. 番号をグループに入れる例が出たら変換する
+    rects = []
+    for shape in iter_shapes(slide.shapes):
+        if not shape.has_text_frame or not any(is_auto_field(el) for p in shape.text_frame.paragraphs for el in p._p.content_children):
+            continue
+        try:
+            l, t, w, h = shape.left, shape.top, shape.width, shape.height  # プレースホルダはレイアウトから継承
+        except Exception:
+            continue
+        if None not in (l, t, w, h):
+            rects.append((l / slide_w, t / slide_h, w / slide_w, h / slide_h))
+    return rects
 
 
 def picture_hash(shape) -> str | None:

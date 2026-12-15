@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from pptx import Presentation
 
-from diff.structural import iter_shapes, picture_hash, shape_paragraphs
+from diff.structural import auto_field_rects, iter_shapes, picture_hash, shape_paragraphs
 
 MIN_SIM = 0.3   # これ未満は同一スライドとみなさない（削除+追加になる）
 MOVE_SIM = 0.8  # 順序が入れ替わったスライドを「移動」とみなす類似度
@@ -24,6 +24,9 @@ class SlideAlignment:
     moved: bool = False
     old_hidden: bool = False  # 非表示スライド（スライドショーで飛ばされる）か
     new_hidden: bool = False
+    # スライド番号・日付の範囲（割合）. 画像の比較で塗りつぶす
+    old_masks: list = field(default_factory=list)
+    new_masks: list = field(default_factory=list)
 
 
 def is_hidden(slide) -> bool:
@@ -70,8 +73,8 @@ def _apply_slide_ids(sim: list[list[float]], old_ids: list[int], new_ids: list[i
 
 def align_slides(old_path: Path, new_path: Path) -> list[SlideAlignment]:
     """2つのpptxのスライドを内容ベースでアライメントする."""
-    old_slides = list(Presentation(str(old_path)).slides)
-    new_slides = list(Presentation(str(new_path)).slides)
+    old_prs, new_prs = Presentation(str(old_path)), Presentation(str(new_path))
+    old_slides, new_slides = list(old_prs.slides), list(new_prs.slides)
     old = [_signature(s) for s in old_slides]
     new = [_signature(s) for s in new_slides]
     n, m = len(old), len(new)
@@ -108,4 +111,8 @@ def align_slides(old_path: Path, new_path: Path) -> list[SlideAlignment]:
     for a in out:
         a.old_hidden = a.old_index is not None and is_hidden(old_slides[a.old_index])
         a.new_hidden = a.new_index is not None and is_hidden(new_slides[a.new_index])
+        if a.old_index is not None:
+            a.old_masks = auto_field_rects(old_slides[a.old_index], old_prs.slide_width, old_prs.slide_height)
+        if a.new_index is not None:
+            a.new_masks = auto_field_rects(new_slides[a.new_index], new_prs.slide_width, new_prs.slide_height)
     return out

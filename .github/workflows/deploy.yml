@@ -54,6 +54,7 @@ jobs:
           docker push "$IMAGE:$GITHUB_SHA"
           echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
 
+      # concurrency=4: 重い比較の最中でもトップページなどを開けるように. LibreOffice はアプリ内のロックで1つずつ、比較は同時2件まで
       # --update-env-vars を使い、SERVICE_PAUSED（予算超過時に自動で立つ）はデプロイで上書きしない
       - name: Deploy to Cloud Run
         run: |
@@ -62,7 +63,7 @@ jobs:
             --region="$REGION" \
             --service-account="pptx-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --use-http2 \
-            --min-instances=0 --max-instances=1 --concurrency=1 \
+            --min-instances=0 --max-instances=1 --concurrency=4 \
             --cpu=1 --memory=2Gi --timeout=600 \
             --allow-unauthenticated \
             --update-env-vars="FIRESTORE_PROJECT=${{ vars.GCP_PROJECT_ID }},TURNSTILE_SITEKEY=${{ vars.TURNSTILE_SITEKEY }},GIT_COMMIT=$GITHUB_SHA,IMAGE_DIGEST=${{ steps.push.outputs.digest }}" \

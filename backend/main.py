@@ -27,10 +27,12 @@ MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "50"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 FRONTEND = Path(os.getenv("FRONTEND_DIR", "/app/frontend"))
 TURNSTILE_ORIGIN = "https://challenges.cloudflare.com"
+MAX_ACTIVE_DIFFS = 2  # 同時に受け付ける比較（処理中1件 + 順番待ち1件）. メモリを守るため
 HEARTBEAT_SEC = 10  # 処理中、この間隔で経過時間を送り、途中の経路に「応答がない」と判断させない
 
 # LibreOffice は並列実行すると競合するためロックで直列化
 _soffice_lock = asyncio.Lock()
+_active_diffs = 0  # 送信中の比較の数（最大インスタンス数1が前提）
 _rate = guard.RateLimiter()
 
 
@@ -208,6 +210,8 @@ async def diff(
         return paused_page(msg)
     if not guard.pass_ok(request.cookies.get(guard.PASS_COOKIE)):
         return simple_page('<h1>確認の有効期限が切れました</h1><p><a href="/verify">もう一度確認する</a></p>', 403)
+    if _active_diffs >= MAX_ACTIVE_DIFFS:
+        return message_page("混雑しています", "ほかの方の比較を処理中です。少し時間をおいてからお試しください。", 503)
     if not _rate.allow(_ip(request)):
         return message_page("回数の上限です", "短時間に多く使われたため、少し時間をおいてからお試しください（10分に5回、1日に20回まで）。", 429)
 
@@ -248,6 +252,8 @@ def _structural(old_path: Path, new_path: Path):
 
 async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool):
     """進み具合を少しずつ送り、最後にレポートを送る. サーバーには何も残さない."""
+    global _active_diffs
+    _active_diffs += 1  # 送信が始まってから数える（始まらなかった応答で数がずれないように）
     started, sent = time.monotonic(), 0
     task: asyncio.Task | None = None
 
@@ -264,8 +270,22 @@ async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool)
             yield out(tick)
         alignments, structural = task.result()
 
-        yield out("<p>スライドを画像に変換して比べています…（大きなファイルでは数分かかります）</p>\n")
-        async with _soffice_lock:
+        # LibreOffice は1つずつ. 使用中なら順番待ちの間も経過時間を送り続ける
+        if _soffice_lock.locked():
+            yield out("<p>ほかの方の比較が終わるのを待っています…</p>\n")
+        acquiring = asyncio.create_task(_soffice_lock.acquire())
+        try:
+            async for tick in _wait(acquiring, started):
+                yield out(tick)
+        except BaseException:
+            acquiring.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({acquiring})
+            if not acquiring.cancelled():  # 取り消しが間に合わず取れていたら返す
+                _soffice_lock.release()
+            raise
+        try:
+            yield out("<p>スライドを画像に変換して比べています…（大きなファイルでは数分かかります）</p>\n")
             task = asyncio.create_task(asyncio.to_thread(extract_visual_diff, old_path, new_path, Path(tmpdir.name), alignments))
             try:
                 async for tick in _wait(task, started):
@@ -276,6 +296,8 @@ async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool)
                 await _settle(task)
                 raise
             visual = task.result()
+        finally:
+            _soffice_lock.release()
 
         yield out('</div><style>#progress{display:none}</style>\n' + report_body(structural, visual, alignments, show_all))
     except Exception as e:
@@ -283,6 +305,7 @@ async def _stream_report(tmpdir, old_path: Path, new_path: Path, show_all: bool)
         log.error("diff failed: %s\n%s", type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
         yield out('<p class="error">処理に失敗しました。ファイルが壊れていないか確認してください。</p></div>' + REPORT_TAIL)
     finally:
+        _active_diffs -= 1
         if task and not task.done():  # 構造差分の途中で切断された場合も、終わってから消す
             await _settle(task)
         tmpdir.cleanup()

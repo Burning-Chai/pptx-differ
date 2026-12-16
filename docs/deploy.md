@@ -224,3 +224,9 @@ gcloud scheduler jobs create pubsub pptx-resume --location="$REGION" \
 
 - GitHub Sponsors の審査が通ったら、`.github/FUNDING.yml` に `github: Burning-Chai` を書く
 - 費用は、Cloud Billing のレポートで月に1回確認する
+- 今月の使用額は、budget-guard のログでも確認できる（予算通知が届くたびに出す。課金データの反映は半日〜1日遅れる。ログにだけ出て、利用者には見えない）
+
+  ```bash
+  gcloud functions logs read budget-guard --region="$REGION" --limit=20 | grep 使用額
+  # 例: 今月の使用額 0.04 / 予算 500.0 JPY
+  ```

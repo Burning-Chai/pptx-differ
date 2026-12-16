@@ -26,6 +26,8 @@ def desired_state(msg: dict) -> bool | None:
 @functions_framework.cloud_event
 def handle(event):
     msg = json.loads(base64.b64decode(event.data["message"]["data"]))
+    if "costAmount" in msg:  # 今月の使用額の確認用（関数のログにだけ出る）
+        print(f"今月の使用額 {msg['costAmount']} / 予算 {msg.get('budgetAmount')} {msg.get('currencyCode', '')}")
     paused = desired_state(msg)
     if paused is None:
         return

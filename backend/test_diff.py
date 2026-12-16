@@ -169,6 +169,15 @@ def main():
     ImageDraw.Draw(b).rectangle([100, 100, 150, 150], fill="black")  # 範囲の外の変更は検出する
     assert len(_compute_boxes(a, b, rects)) == 1
 
+    # 小数 px ずれただけの描画は差分にしない（4倍で描いて縮小し、0.25〜0.5px のずれを作る）
+    def text_at(dx, extra=""):
+        big = Image.new("RGB", (1600, 400), "white")
+        ImageDraw.Draw(big).text((200 + dx, 160), "Revenue grew 12%" + extra, fill="black", font_size=96)
+        return big.resize((400, 100), Image.Resampling.LANCZOS)
+    for dx in (1, 2):
+        assert _diff_boxes(text_at(0), text_at(dx)) == [], f"{dx / 4}px のずれ"
+    assert _diff_boxes(text_at(0), text_at(1, ".")) != [], "ずれていても、本物の追加は残す"
+
     print("OK")
 
 

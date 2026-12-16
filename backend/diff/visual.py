@@ -150,8 +150,40 @@ def _diff_boxes(old_img: Image.Image, new_img: Image.Image) -> list[tuple[int, i
                 spans[-1][1] = bottom
             else:
                 spans.append([top, bottom])
-        out += [(x0, t, x1, b) for t, b in spans]
+        out += [(x0, t, x1, b) for t, b in spans if not _only_shifted(old_img, new_img, (x0, t, x1, b))]
     return out
+
+
+SHIFT = 2          # 何 px までのずれを「ずれただけ」とみなすか
+SHIFT_BLUR = 1.5   # 小数 px のずれによるアンチエイリアスの違いを、ぼかして吸収する
+SHIFT_RATIO = 0.25 # ずらし比べた後の差が、枠内のコントラストのこの割合未満なら変化なし
+
+
+def _only_shifted(old_img: Image.Image, new_img: Image.Image, box) -> bool:
+    """枠の中身が、上下左右に SHIFT px 以内ずれただけかを判定する.
+
+    図形を 0.2pt 動かしただけでも、描画が小数 px ずれて枠全体が変化扱いになるのを防ぐ.
+    実測では、ずれだけの場合の差はコントラストの約16%、句点1つの追加でも約43%.
+    """
+    x0, y0, x1, y1 = box
+    w, h = new_img.size
+    m = SHIFT + 4  # ぼかしの端の影響を避ける余白
+    cx0, cy0 = max(0, x0 - m), max(0, y0 - m)
+    region = (cx0, cy0, min(w, x1 + 1 + m), min(h, y1 + 1 + m))
+    a, b = (img.convert("L").crop(region).filter(ImageFilter.GaussianBlur(SHIFT_BLUR)) for img in (old_img, new_img))
+    # 画像の端ではずらす余地がないので、ずらせる範囲だけ比べる
+    ix0, iy0 = max(x0, SHIFT) - cx0, max(y0, SHIFT) - cy0
+    ix1, iy1 = min(x1 + 1, w - SHIFT) - cx0, min(y1 + 1, h - SHIFT) - cy0
+    if ix0 >= ix1 or iy0 >= iy1:
+        return False
+    inner = lambda img, dx=0, dy=0: img.crop((ix0 + dx, iy0 + dy, ix1 + dx, iy1 + dy))
+    span = lambda img: (lambda lo, hi: hi - lo)(*inner(img).getextrema())
+    contrast = max(span(a), span(b), DIFF_THRESHOLD)  # 薄い色の文字でも同じ基準で判定する
+    best = min(
+        ImageChops.difference(inner(a, dx, dy), inner(b)).getextrema()[1]
+        for dx in range(-SHIFT, SHIFT + 1) for dy in range(-SHIFT, SHIFT + 1)
+    )
+    return best < contrast * SHIFT_RATIO
 
 
 def _compute_boxes(old_img: Image.Image, new_img: Image.Image, masks=()) -> list[tuple[float, float, float, float]]:
